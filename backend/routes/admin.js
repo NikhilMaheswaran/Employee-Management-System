@@ -17,16 +17,16 @@ const generateTempPassword = () => {
 const sendWelcomeEmployeeMail = async (email, empid, plainPassword) => {
   if (!email) return;
 
-  const subject = "Welcome to Om Sai Intex Pvt. Ltd. - EMS Portal Login Details";
+  const subject = "Welcome to XYZ Pvt. Ltd. - EMS Portal Login Details";
   const html = `
     <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
       <p>Dear New Joiners,</p>
 
-      <p>Welcome to <b>Om Sai Intex Pvt. Ltd.</b>!</p>
+      <p>Welcome to <b> XYZ Pvt. Ltd.</b>!</p>
 
       <p>Please find below the link to our Employee Management System (EMS) / Leave Portal.</p>
 
-      <p><b>Portal Link:</b> <a href="https://ems.omsaiintex.co.in/">https://ems.omsaiintex.co.in/</a></p>
+      <p><b>Portal Link:</b> <a href="https://ems.XYZ.com/">https://ems.XYZ.com/</a></p>
 
       <p><b>Login Details:</b></p>
       <ul>
@@ -42,8 +42,8 @@ const sendWelcomeEmployeeMail = async (email, empid, plainPassword) => {
 
       <p>
         Regards,<br/>
-        <b>HR Department</b><br/>
-        Om Sai Intex Pvt. Ltd.
+        <b>ems Department</b><br/>
+        XYZ Pvt. Ltd.
       </p>
     </div>
   `;
