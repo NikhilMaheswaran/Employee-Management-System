@@ -1,11 +1,60 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
+const crypto = require("crypto");
 const db = require("../db");
 const { verifyToken } = require("../middleware/authMiddleware");
 const ExcelJS = require("exceljs");
 const { sendMail } = require("../utils/mailer");
 
 const router = express.Router();
+
+/* ================= HELPER: GENERATE 8-DIGIT PASSWORD ================= */
+const generateTempPassword = () => {
+  return String(crypto.randomInt(10000000, 100000000));
+};
+
+/* ================= WELCOME EMPLOYEE MAIL ================= */
+const sendWelcomeEmployeeMail = async (email, empid, plainPassword) => {
+  if (!email) return;
+
+  const subject = "Welcome to Om Sai Intex Pvt. Ltd. - EMS Portal Login Details";
+  const html = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+      <p>Dear New Joiners,</p>
+
+      <p>Welcome to <b>Om Sai Intex Pvt. Ltd.</b>!</p>
+
+      <p>Please find below the link to our Employee Management System (EMS) / Leave Portal.</p>
+
+      <p><b>Portal Link:</b> <a href="https://ems.omsaiintex.co.in/">https://ems.omsaiintex.co.in/</a></p>
+
+      <p><b>Login Details:</b></p>
+      <ul>
+        <li><b>Login ID:</b> ${empid}</li>
+        <li><b>Your Password:</b> ${plainPassword}</li>
+      </ul>
+
+      <p>You can change your password after logging in. Please ensure that your new password is 8 digits.</p>
+
+      <p>Kindly log in to the portal and use it to apply for leave and track your leave requests.</p>
+
+      <p>For any login-related issues or assistance, please contact the HR Department.</p>
+
+      <p>
+        Regards,<br/>
+        <b>HR Department</b><br/>
+        Om Sai Intex Pvt. Ltd.
+      </p>
+    </div>
+  `;
+
+  try {
+    await sendMail(email, subject, html);
+    console.log(`✅ Welcome email sent to ${email} (${empid})`);
+  } catch (err) {
+    console.error(`❌ Welcome mail failed for ${email}:`, err);
+  }
+};
 
 /* ================= SUPERADMIN MAIL ================= */
 
@@ -109,7 +158,7 @@ router.post("/add-employee", verifyToken, async (req, res) => {
         if (rows.length > 0) {
           const existing = rows[0];
 
-          // CASE A: Reactivate Inactive Employee
+          // CASE A: Reactivate Inactive Employee (Welcome email NOT sent)
           if (existing.status === "Inactive") {
             const updateSql = `
               UPDATE employees SET 
@@ -117,7 +166,6 @@ router.post("/add-employee", verifyToken, async (req, res) => {
                 cl=?, sl=?, lop=?, balance_leave=?, password=?, status='Active' 
               WHERE empid=?`;
 
-            // Updated with parseFloat() implementations
             const params = [
               empname,
               email,
@@ -149,13 +197,12 @@ router.post("/add-employee", verifyToken, async (req, res) => {
             });
           }
         } else {
-          // CASE C: Brand New Employee
+          // CASE C: Brand New Employee (Welcome email SENT)
           const insertSql = `
             INSERT INTO employees 
             (empid, empname, email, phone, designation, department, doj, role, cl, sl, lop, balance_leave, password, status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`;
 
-          // Updated with parseFloat() implementations
           const params = [
             empid,
             empname,
@@ -182,6 +229,10 @@ router.post("/add-employee", verifyToken, async (req, res) => {
                 .status(500)
                 .json({ message: "Failed to add new employee" });
             }
+
+            // Send Welcome Mail to the new employee
+            await sendWelcomeEmployeeMail(email, empid, password);
+
             await sendSuperAdminMail(
               "🆕 New Employee Added",
               `
@@ -212,6 +263,7 @@ router.post("/add-employee", verifyToken, async (req, res) => {
     res.status(500).json({ message: "Server error" });
   }
 });
+
 /* ================= GET EMPLOYEES ================= */
 router.get("/employees", verifyToken, (req, res) => {
   db.query(
@@ -235,6 +287,7 @@ router.get("/employees", verifyToken, (req, res) => {
     },
   );
 });
+
 router.put("/tagging-cancel", verifyToken, (req, res) => {
   const { tagged_cancel_enabled } = req.body;
 
@@ -258,6 +311,7 @@ router.put("/tagging-cancel", verifyToken, (req, res) => {
     },
   );
 });
+
 /* ================= UPDATE EMPLOYEE ================= */
 router.put("/edit/:empid", verifyToken, async (req, res) => {
   try {
@@ -310,7 +364,6 @@ router.put("/edit/:empid", verifyToken, async (req, res) => {
             });
           }
 
-          // 🚨 Prevent assigning restricted roles
           if (
             currentUserRole === "Admin" &&
             ["Admin", "SuperAdmin"].includes(newRole)
@@ -320,7 +373,6 @@ router.put("/edit/:empid", verifyToken, async (req, res) => {
             });
           }
 
-          // 🚨 HR restrictions
           if (
             currentUserRole === "HR" &&
             ["Admin", "SuperAdmin", "Director", "GM"].includes(newRole)
@@ -344,7 +396,6 @@ router.put("/edit/:empid", verifyToken, async (req, res) => {
             password,
           } = req.body;
 
-          // Added validation before let updateQuery =
           if (
             isNaN(parseFloat(cl || 0)) ||
             isNaN(parseFloat(sl || 0)) ||
@@ -361,7 +412,6 @@ router.put("/edit/:empid", verifyToken, async (req, res) => {
             SET empname=?, email=?, phone=?, designation=?, department=?, doj=?, role=?, cl=?, sl=?, lop=?, balance_leave=?
           `;
 
-          // Updated with parseFloat() implementations
           const values = [
             empname,
             email,
@@ -408,6 +458,7 @@ router.put("/edit/:empid", verifyToken, async (req, res) => {
     return res.status(500).json({ message: "Server error" });
   }
 });
+
 /* ================= DELETE EMPLOYEE ================= */
 router.delete("/delete/:empid", verifyToken, (req, res) => {
   const { role: currentUserRole } = req.user;
@@ -481,7 +532,6 @@ router.get("/details/:empid", verifyToken, (req, res) => {
 
   const empid = req.params.empid;
 
-  // 1️⃣ Get Employee Basic Info
   db.query(
     "SELECT * FROM employees WHERE empid = ?",
     [empid],
@@ -491,7 +541,6 @@ router.get("/details/:empid", verifyToken, (req, res) => {
 
       const employee = empRows[0];
 
-      // 2️⃣ Get Audit Logs
       db.query(
         `SELECT a.*, e.empname FROM audit_logs a JOIN employees e ON a.action_by = e.empid 
        WHERE a.leave_id IN (SELECT id FROM leaves WHERE empid = ?) ORDER BY a.action_time DESC`,
@@ -500,7 +549,6 @@ router.get("/details/:empid", verifyToken, (req, res) => {
           if (err)
             return res.status(500).json({ message: "Audit fetch failed" });
 
-          // 3️⃣ Get Leaves with History Logic (Matches History.jsx)
           db.query(
             `SELECT l.* FROM leaves l WHERE l.empid = ? ORDER BY l.id DESC`,
             [empid],
@@ -508,7 +556,6 @@ router.get("/details/:empid", verifyToken, (req, res) => {
               if (err)
                 return res.status(500).json({ message: "Leave fetch failed" });
 
-              // Fetch name map for approval IDs
               db.query(
                 "SELECT empid, empname FROM employees",
                 (err2, users) => {
@@ -556,6 +603,7 @@ router.get("/details/:empid", verifyToken, (req, res) => {
     },
   );
 });
+
 /* ========= RESET PASSWORD FOR ALL ========= */
 router.put("/reset-password-all", verifyToken, async (req, res) => {
   try {
@@ -573,7 +621,7 @@ router.put("/reset-password-all", verifyToken, async (req, res) => {
         message: "Password must contain minimum 8 characters",
       });
     }
-    const bcrypt = require("bcrypt");
+
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
     db.query(
@@ -601,7 +649,6 @@ router.put("/reset-password-all", verifyToken, async (req, res) => {
 
 router.put("/reset-password-selected", verifyToken, async (req, res) => {
   try {
-    // ✅ Only Admin / SuperAdmin
     if (!["Admin", "SuperAdmin"].includes(req.user.role)) {
       return res.status(403).json({
         message: "Unauthorized",
@@ -610,7 +657,6 @@ router.put("/reset-password-selected", verifyToken, async (req, res) => {
 
     let { empids, newPassword } = req.body;
 
-    // ✅ Validation
     if (!Array.isArray(empids) || empids.length === 0) {
       return res.status(400).json({
         message: "No employees selected",
@@ -627,10 +673,8 @@ router.put("/reset-password-selected", verifyToken, async (req, res) => {
         message: "Password must contain minimum 8 characters",
       });
     }
-    // ✅ Remove duplicates
-    empids = [...new Set(empids)];
 
-    // ✅ Prevent self reset
+    empids = [...new Set(empids)];
     empids = empids.filter((id) => String(id) !== String(req.user.empid));
 
     if (empids.length === 0) {
@@ -639,10 +683,8 @@ router.put("/reset-password-selected", verifyToken, async (req, res) => {
       });
     }
 
-    // ✅ Hash password
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    // ✅ Protected update
     db.query(
       `
       UPDATE employees
@@ -676,7 +718,6 @@ router.put("/reset-password-selected", verifyToken, async (req, res) => {
 
 router.delete("/bulk-delete", verifyToken, async (req, res) => {
   try {
-    // ✅ ONLY SuperAdmin allowed
     if (req.user.role !== "SuperAdmin") {
       return res.status(403).json({
         message: "Only SuperAdmin can bulk delete employees",
@@ -685,17 +726,13 @@ router.delete("/bulk-delete", verifyToken, async (req, res) => {
 
     let { empids } = req.body;
 
-    // ✅ Validation
     if (!Array.isArray(empids) || empids.length === 0) {
       return res.status(400).json({
         message: "No employees selected",
       });
     }
 
-    // ✅ Remove duplicate IDs
     empids = [...new Set(empids)];
-
-    // ✅ Prevent self delete
     empids = empids.filter((id) => String(id) !== String(req.user.empid));
 
     if (empids.length === 0) {
@@ -704,7 +741,6 @@ router.delete("/bulk-delete", verifyToken, async (req, res) => {
       });
     }
 
-    // ✅ Prevent deleting Admins & SuperAdmins
     db.query(
       `
       DELETE FROM employees
@@ -737,22 +773,17 @@ router.delete("/bulk-delete", verifyToken, async (req, res) => {
 
 router.put("/bulk-inactive", verifyToken, async (req, res) => {
   try {
-    // ✅ Only Admin / SuperAdmin allowed
     if (!["Admin", "SuperAdmin"].includes(req.user.role)) {
       return res.status(403).json({ message: "Unauthorized" });
     }
 
     let { empids } = req.body;
 
-    // ✅ Validation
     if (!Array.isArray(empids) || empids.length === 0) {
       return res.status(400).json({ message: "No employees selected" });
     }
 
-    // ✅ Remove duplicates
     empids = [...new Set(empids)];
-
-    // ✅ Prevent self inactive
     empids = empids.filter((id) => String(id) !== String(req.user.empid));
 
     if (empids.length === 0) {
@@ -761,7 +792,6 @@ router.put("/bulk-inactive", verifyToken, async (req, res) => {
       });
     }
 
-    // ✅ Extra DB protection
     db.query(
       `
       UPDATE employees 
@@ -792,10 +822,8 @@ router.put("/bulk-inactive", verifyToken, async (req, res) => {
 /* ================= REACTIVATE EMPLOYEE ================= */
 router.put("/reactivate/:empid", verifyToken, (req, res) => {
   const { role: currentUserRole, empid: currentUserEmpid } = req.user;
-
   const targetEmpid = req.params.empid;
 
-  // Prevent self-reactivation misuse
   if (String(currentUserEmpid) === String(targetEmpid)) {
     return res.status(400).json({
       message: "Invalid operation",
@@ -814,14 +842,12 @@ router.put("/reactivate/:empid", verifyToken, (req, res) => {
 
       const target = rows[0];
 
-      // Hierarchy protection
       if (roleHierarchy[currentUserRole] <= roleHierarchy[target.role]) {
         return res.status(403).json({
           message: "Unauthorized: Target rank too high",
         });
       }
 
-      // Already active
       if (target.status === "Active") {
         return res.status(400).json({
           message: "Employee already active",
@@ -859,7 +885,6 @@ const upload = multer({
   dest: "uploads/",
 });
 
-// Reference application schema roles
 const allowedRoles = [
   "Employee",
   "Manager",
@@ -871,7 +896,7 @@ const allowedRoles = [
 ];
 
 /* =========================================================================
-   1. VALIDATION POPUP (Removes DB duplicate constraints so rows can pass through)
+1. VALIDATION POPUP
    ========================================================================= */
 router.post(
   "/validate-bulk-upload",
@@ -890,7 +915,6 @@ router.post(
       const errors = [];
       const validRows = [];
 
-      // ✅ Track duplicate pairs strictly within the scope of the local Excel sheet
       const excelEmpIds = new Set();
       const excelEmails = new Set();
 
@@ -901,7 +925,6 @@ router.post(
         const empid = row.empid ? String(row.empid).trim() : "";
         const email = row.email ? String(row.email).trim() : "";
 
-        /* --- REQUIRED FIELDS --- */
         if (!empid) {
           rowErrors.push("Employee ID missing");
         }
@@ -909,7 +932,6 @@ router.post(
           rowErrors.push("Employee Name missing");
         }
 
-        /* --- DATA TYPES / CONSTRAINTS --- */
         if (row.role && !allowedRoles.includes(row.role)) {
           rowErrors.push("Invalid role");
         }
@@ -925,7 +947,6 @@ router.post(
           rowErrors.push("Invalid DOJ");
         }
 
-        /* --- EXCEL MULTI-ROW CONFLICTS --- */
         if (empid) {
           if (excelEmpIds.has(empid)) {
             rowErrors.push("Duplicate Employee ID in Excel");
@@ -940,12 +961,6 @@ router.post(
             excelEmails.add(email);
           }
         }
-
-        /* CRITICAL FIX: Removed legacy block checking database values:
-          - "Employee ID already exists" -> REMOVED
-          - "Email already exists" -> REMOVED
-          Rows intended for overwrite will now properly filter to validRows.
-        */
 
         if (rowErrors.length > 0) {
           errors.push({
@@ -971,7 +986,7 @@ router.post(
 );
 
 /* =========================================================================
-   2. BULK UPLOAD FILE ENDPOINT (Optimized via ON DUPLICATE KEY UPDATE)
+2. BULK UPLOAD FILE ENDPOINT
    ========================================================================= */
 router.post(
   "/bulk-upload-employees",
@@ -995,7 +1010,6 @@ router.post(
         return res.status(400).json({ message: "Excel is empty" });
       }
 
-      // ✅ Counters correctly instantiated outside structural loop scope
       let inserted = 0;
       let updated = 0;
       let skipped = 0;
@@ -1009,7 +1023,6 @@ router.post(
 
           const empid = String(emp.empid).trim();
 
-          // 🔐 SECURITY LOOKUP: Fetch existing database account parameters
           const existing = await new Promise((resolve) => {
             db.query(
               "SELECT role FROM employees WHERE empid = ?",
@@ -1024,7 +1037,6 @@ router.post(
           const requestedRole = emp.role ? String(emp.role).trim() : "Employee";
           let role = "Employee";
 
-          // Calculate role values based on uploading permissions
           if (req.user.role === "SuperAdmin") {
             role = allowedRoles.includes(requestedRole)
               ? requestedRole
@@ -1048,7 +1060,6 @@ router.post(
               : "Employee";
           }
 
-          // 🔐 ROLE FREEZE MUTATION: Force role to stay "SuperAdmin" if target already is one
           if (existing && existing.role === "SuperAdmin") {
             role = "SuperAdmin";
           }
@@ -1085,7 +1096,6 @@ router.post(
             }
           }
 
-          // ✅ Native UPSERT using MySQL rules. AffectedRows === 1 (Insert), AffectedRows === 2 (Update)
           await new Promise((resolve) => {
             db.query(
               `
@@ -1129,7 +1139,6 @@ router.post(
                   if (result.affectedRows === 1) {
                     inserted++;
                   } else {
-                    // AffectedRows === 2 or 0 (matched with or without modification change context)
                     updated++;
                   }
                 }
@@ -1162,7 +1171,7 @@ router.post(
 );
 
 /* =========================================================================
-   3. BULK UPLOAD CORRECTED JSON ENDPOINT (Mirroring fixed UPSERT flow)
+3. BULK UPLOAD CORRECTED JSON ENDPOINT (Sends welcome mail ONLY on new insert)
    ========================================================================= */
 router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
   try {
@@ -1172,7 +1181,6 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
       return res.status(400).json({ message: "No employee data received" });
     }
 
-    // ✅ Placed counter instantiations globally outside structural loop scope
     let inserted = 0;
     let updated = 0;
     let skipped = 0;
@@ -1227,7 +1235,6 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
             : "Employee";
         }
 
-        // 🔐 ROLE FREEZE MUTATION: Force safeRole to stay "SuperAdmin" if target already is one
         if (existing && existing.role === "SuperAdmin") {
           safeRole = "SuperAdmin";
         }
@@ -1243,13 +1250,20 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
           }
         }
 
-        // ✅ Clean data attributes using exact properties from the mapped 'emp' iteration object
+        // Generate 8-digit password (or use sheet password if valid) for new inserts
+        const plainPassword =
+          emp.password && String(emp.password).trim().length >= 8
+            ? String(emp.password).trim()
+            : generateTempPassword();
+        const hashedPassword = await bcrypt.hash(plainPassword, 10);
+
+        // Password is included in INSERT only; ON DUPLICATE KEY UPDATE leaves existing password untouched
         await new Promise((resolve) => {
           db.query(
             `
             INSERT INTO employees 
-              (empid, empname, designation, status, cl, sl, lop, balance_leave, email, phone, role, department, doj)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (empid, empname, designation, status, cl, sl, lop, balance_leave, email, phone, role, department, doj, password)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE
               empname = VALUES(empname),
               designation = VALUES(designation),
@@ -1278,6 +1292,7 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
               safeRole,
               emp.department || null,
               doj,
+              hashedPassword,
             ],
             async (err, result) => {
               if (err) {
@@ -1286,7 +1301,10 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
               } else {
                 if (result.affectedRows === 1) {
                   inserted++;
-                  // Only send new registration dispatch mail notifications when inserting new accounts
+
+                  // Send welcome email to newly inserted employee
+                  await sendWelcomeEmployeeMail(email, empid, plainPassword);
+
                   await sendSuperAdminMail(
                     "🆕 Employee Added via Bulk Upload",
                     `
@@ -1299,6 +1317,7 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
                     </table>`,
                   );
                 } else {
+                  // Existing employee updated -> Welcome email NOT sent
                   updated++;
                 }
               }
@@ -1325,7 +1344,7 @@ router.post("/bulk-upload-corrected", verifyToken, async (req, res) => {
 });
 
 /* =========================================================================
-   4. BULK HIERARCHY SAVE
+4. BULK HIERARCHY SAVE
    ========================================================================= */
 router.post("/bulk-save", verifyToken, async (req, res) => {
   try {
@@ -1355,8 +1374,6 @@ router.post("/bulk-save", verifyToken, async (req, res) => {
   }
 });
 
-module.exports = router;
-
 /* ================= GET MAIL STATUS ================= */
 router.get("/mail-status", verifyToken, (req, res) => {
   db.query("SELECT mail_enabled FROM app_settings LIMIT 1", (err, rows) => {
@@ -1366,7 +1383,6 @@ router.get("/mail-status", verifyToken, (req, res) => {
       });
     }
 
-    // ✅ Proper conversion
     const enabled = Number(rows[0]?.mail_enabled) === 1;
 
     res.json({ enabled });
@@ -1375,7 +1391,6 @@ router.get("/mail-status", verifyToken, (req, res) => {
 
 /* ================= TOGGLE MAIL STATUS ================= */
 router.put("/toggle-mail", verifyToken, (req, res) => {
-  // ✅ ONLY SUPERADMIN
   if (req.user.role !== "SuperAdmin") {
     return res.status(403).json({
       message: "Only SuperAdmin can change mail settings",
@@ -1400,6 +1415,7 @@ router.put("/toggle-mail", verifyToken, (req, res) => {
     },
   );
 });
+
 /* ================= ENABLE BACKDATE ================= */
 router.put("/toggle-backdate/:empid", verifyToken, (req, res) => {
   db.query(
@@ -1436,7 +1452,7 @@ router.get("/tag-settings", verifyToken, (req, res) => {
       tagged_cancel_enabled,
       min_tag_users,
       max_tag_users,
-  auto_logout_minutes
+      auto_logout_minutes
     FROM app_settings
     LIMIT 1
     `,
@@ -1499,7 +1515,7 @@ router.get("/settings/tagging", verifyToken, (req, res) => {
     `,
     (err, rows) => {
       if (err) {
-        console.error("Database query error:", err); // Helpful for tracking lower-level failures
+        console.error("Database query error:", err);
         return res.status(500).json({
           message: "Failed to fetch settings",
         });
@@ -1549,6 +1565,7 @@ router.put("/settings", (req, res) => {
     },
   );
 });
+
 router.put("/logout-time", verifyToken, (req, res) => {
   const { auto_logout_minutes } = req.body;
 
@@ -1612,6 +1629,7 @@ router.put("/backdate-settings", verifyToken, (req, res) => {
     },
   );
 });
+
 /* ========= download full ========= */
 router.get("/download-all", verifyToken, async (req, res) => {
   try {
@@ -1621,7 +1639,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
 
     const { startDate, endDate } = req.query;
 
-    /* ========= 1. FETCH DATA ========= */
     const employees = await new Promise((resolve, reject) => {
       db.query("SELECT * FROM employees WHERE status='Active'", (err, rows) => {
         if (err) reject(err);
@@ -1629,13 +1646,12 @@ router.get("/download-all", verifyToken, async (req, res) => {
       });
     });
 
-    // 🔍 DYNAMIC QUERY: Capture any leave overlapping with the selected range
     let leaveQuery = `
-  SELECT l.*, e.empname
-  FROM leaves l 
-  JOIN employees e ON l.empid = e.empid
-  WHERE e.status = 'Active'
-`;
+      SELECT l.*, e.empname
+      FROM leaves l 
+      JOIN employees e ON l.empid = e.empid
+      WHERE e.status = 'Active'
+    `;
     const queryParams = [];
 
     if (startDate && endDate) {
@@ -1650,8 +1666,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
       });
     });
 
-    /* ========= 2. HELPERS & STATS ========= */
-    // Faster Map Creation
     const userMap = Object.fromEntries(
       employees.map((e) => [String(e.empid), e.empname]),
     );
@@ -1672,7 +1686,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
 
     const workbook = new ExcelJS.Workbook();
 
-    /* ========= 3. SHEET 1: EMPLOYEES ========= */
     const empSheet = workbook.addWorksheet("Employees");
     empSheet.columns = [
       { header: "Emp ID", key: "empid", width: 15 },
@@ -1693,12 +1706,11 @@ router.get("/download-all", verifyToken, async (req, res) => {
       { header: "Rejected", key: "rejected", width: 12 },
     ];
 
-    empSheet.getRow(1).font = { bold: true }; // 🎨 Header Styling
+    empSheet.getRow(1).font = { bold: true };
     employees.forEach((emp) =>
       empSheet.addRow({ ...emp, ...empStats[emp.empid] }),
     );
 
-    /* ========= 4. SHEET 2: LEAVE DETAILS ========= */
     const leaveSheet = workbook.addWorksheet("Leave Details");
     leaveSheet.columns = [
       { header: "Emp ID", key: "empid", width: 15 },
@@ -1717,13 +1729,11 @@ router.get("/download-all", verifyToken, async (req, res) => {
       { header: "Remarks", key: "remarks", width: 50 },
     ];
 
-    // 🎨 Pro Features: Bold Header & Auto-Filters
     leaveSheet.getRow(1).font = { bold: true };
     leaveSheet.autoFilter = "A1:H1";
 
     leaves.forEach((l) => {
       let logs = [];
-
       try {
         logs =
           typeof l.approval_logs === "string"
@@ -1732,7 +1742,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
       } catch (e) {
         logs = [];
       }
-
       logs = Array.isArray(logs) ? logs : [];
 
       let flow = [];
@@ -1757,7 +1766,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
           })
         : "N/A";
 
-      // Main Row: Dates sent as actual Date objects for Excel sorting
       const level1Log = logs.find(
         (x) => String(x.user) === String(flow[0]?.user),
       );
@@ -1781,7 +1789,6 @@ router.get("/download-all", verifyToken, async (req, res) => {
         remarks: level1Log?.comment || "-",
       });
 
-      // Flow Rows
       for (let i = 1; i < flow.length; i++) {
         const flowLog = logs.find(
           (x) => String(x.user) === String(flow[i].user),
@@ -1793,7 +1800,7 @@ router.get("/download-all", verifyToken, async (req, res) => {
           remarks: flowLog?.comment || "-",
         });
       }
-      leaveSheet.addRow({}); // Visual Spacer
+      leaveSheet.addRow({});
     });
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -1835,7 +1842,6 @@ router.get("/download-leaves/:empid", verifyToken, async (req, res) => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Leave History");
 
-    // ✅ Better structured columns
     sheet.columns = [
       { header: "From Date", key: "from_date", width: 15 },
       { header: "To Date", key: "to_date", width: 15 },
@@ -1851,7 +1857,6 @@ router.get("/download-leaves/:empid", verifyToken, async (req, res) => {
       sheet.addRow(leave);
     });
 
-    // 🔥 Use buffer (safe)
     const buffer = await workbook.xlsx.writeBuffer();
 
     res.setHeader(
@@ -1872,11 +1877,9 @@ router.get("/download-leaves/:empid", verifyToken, async (req, res) => {
 });
 
 router.get("/download/:empid", verifyToken, async (req, res) => {
-  /* ... individual profile download logic ... */
   const empid = req.params.empid;
 
   try {
-    // ✅ Fetch employee
     const empRows = await new Promise((resolve, reject) => {
       db.query(
         "SELECT * FROM employees WHERE empid=?",
@@ -1894,7 +1897,6 @@ router.get("/download/:empid", verifyToken, async (req, res) => {
 
     const emp = empRows[0];
 
-    // ✅ Fetch leaves
     const leaves = await new Promise((resolve, reject) => {
       db.query(
         "SELECT * FROM leaves WHERE empid=? ORDER BY from_date DESC",
@@ -1906,7 +1908,6 @@ router.get("/download/:empid", verifyToken, async (req, res) => {
       );
     });
 
-    // ✅ Create workbook
     const workbook = new ExcelJS.Workbook();
 
     const sheet1 = workbook.addWorksheet("Employee Info");
@@ -1931,7 +1932,6 @@ router.get("/download/:empid", verifyToken, async (req, res) => {
 
     leaves.forEach((l) => sheet2.addRow(l));
 
-    // ✅ 🔥 KEY FIX: USE BUFFER
     const buffer = await workbook.xlsx.writeBuffer();
 
     res.setHeader(
@@ -1944,7 +1944,7 @@ router.get("/download/:empid", verifyToken, async (req, res) => {
       `attachment; filename=employee_${empid}.xlsx`,
     );
 
-    res.send(buffer); // ✅ THIS FIXES CORRUPTION
+    res.send(buffer);
   } catch (err) {
     console.error("❌ Excel Error:", err);
     res.status(500).json({ message: "Failed to generate Excel" });
